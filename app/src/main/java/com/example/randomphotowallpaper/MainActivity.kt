@@ -2,9 +2,12 @@
 package com.example.randomphotowallpaper
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.text.InputType
+import android.widget.EditText
 import android.widget.Toast
 import org.json.JSONArray
 import java.util.concurrent.Executors
@@ -21,10 +24,51 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-	WallpaperScheduler.schedule(this)
+        WallpaperScheduler.schedule(this)
 
+        if (prefs.contains(KEY_OVERLAY_PERCENTAGE)) {
+            handleLaunchIntent()
+        } else {
+            askOverlayPercentage()
+        }
+    }
+
+    private fun askOverlayPercentage() {
+        val input = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            hint = "0–100"
+            setText("20")
+            selectAll()
+        }
+
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Wallpaper darkness")
+            .setMessage("Choose the black overlay percentage (0–100). You can’t change it later in the app.")
+            .setView(input)
+            .setCancelable(false)
+            .setPositiveButton("Save", null)
+            .create()
+
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val percentage = input.text.toString().toIntOrNull()
+                if (percentage == null || percentage !in 0..100) {
+                    input.error = "Enter a whole number from 0 to 100"
+                } else {
+                    prefs.edit()
+                        .putInt(KEY_OVERLAY_PERCENTAGE, percentage)
+                        .apply()
+                    dialog.dismiss()
+                    handleLaunchIntent()
+                }
+            }
+        }
+
+        dialog.show()
+    }
+
+    private fun handleLaunchIntent() {
         when (intent?.action) {
-
             ACTION_DELETE_AND_NEXT -> {
                 worker.execute {
                     val message = try {
@@ -176,6 +220,7 @@ class MainActivity : Activity() {
     companion object {
         private const val KEY_TREE = "selected_tree_uri"
         private const val KEY_FOLDERS = "selected_folder_uris"
+        private const val KEY_OVERLAY_PERCENTAGE = "overlay_percentage"
 
         private const val ACTION_DELETE_AND_NEXT =
             "com.example.randomphotowallpaper.DELETE_AND_NEXT"
