@@ -1,4 +1,3 @@
-
 package com.example.randomphotowallpaper
 
 import android.app.Notification
@@ -11,10 +10,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Matrix
-import android.graphics.Paint
 import android.net.Uri
 import android.os.Build
 import android.provider.DocumentsContract
@@ -44,8 +40,6 @@ object WallpaperEngine {
 
     private const val ACTION_ADD_FOLDER =
         "com.example.randomphotowallpaper.ADD_FOLDER"
-
-    private const val OVERLAY_ALPHA = 51 // 20% black
 
     // Main entry point for manual and scheduled wallpaper changes.
     @Synchronized
@@ -394,26 +388,7 @@ object WallpaperEngine {
 
         if (scaled !== cropped) cropped.recycle()
 
-        val darkened = scaled.copy(
-            Bitmap.Config.ARGB_8888,
-            true
-        ) ?: error("Overlay failed.")
-
-        scaled.recycle()
-
-        // 20% black overlay.
-        Canvas(darkened).drawRect(
-            0f,
-            0f,
-            darkened.width.toFloat(),
-            darkened.height.toFloat(),
-            Paint().apply {
-                color = Color.BLACK
-                alpha = OVERLAY_ALPHA
-            }
-        )
-
-        return darkened
+        return scaled
     }
 
     private fun applyExif(
