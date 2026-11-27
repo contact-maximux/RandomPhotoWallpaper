@@ -26,27 +26,30 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         WallpaperScheduler.schedule(this)
 
-        if (prefs.contains(KEY_OVERLAY_PERCENTAGE)) {
-            handleLaunchIntent()
+        if (!prefs.contains(KEY_OVERLAY_PERCENTAGE)) {
+            askOverlayPercentage(isFirstRun = true)
         } else {
-            askOverlayPercentage()
+            handleLaunchIntent()
         }
     }
 
-    private fun askOverlayPercentage() {
+    private fun askOverlayPercentage(isFirstRun: Boolean) {
         val input = EditText(this).apply {
             inputType = InputType.TYPE_CLASS_NUMBER
             hint = "0–100"
-            setText("20")
+            setText(prefs.getInt(KEY_OVERLAY_PERCENTAGE, 20).toString())
             selectAll()
         }
 
         val dialog = AlertDialog.Builder(this)
             .setTitle("Wallpaper darkness")
-            .setMessage("Choose the black overlay percentage (0–100). You can’t change it later in the app.")
+            .setMessage("Choose the black overlay percentage (0–100).")
             .setView(input)
-            .setCancelable(false)
+            .setCancelable(!isFirstRun)
             .setPositiveButton("Save", null)
+            .apply {
+                if (!isFirstRun) setNegativeButton("Cancel") { _, _ -> finish() }
+            }
             .create()
 
         dialog.setOnShowListener {
@@ -59,7 +62,12 @@ class MainActivity : Activity() {
                         .putInt(KEY_OVERLAY_PERCENTAGE, percentage)
                         .apply()
                     dialog.dismiss()
-                    handleLaunchIntent()
+
+                    if (isFirstRun) {
+                        handleLaunchIntent()
+                    } else {
+                        changeWallpaper()
+                    }
                 }
             }
         }
@@ -90,6 +98,10 @@ class MainActivity : Activity() {
 
             ACTION_ADD_FOLDER -> {
                 openFolderPicker()
+            }
+
+            ACTION_CHANGE_OVERLAY -> {
+                askOverlayPercentage(isFirstRun = false)
             }
 
             else -> {
@@ -227,5 +239,8 @@ class MainActivity : Activity() {
 
         private const val ACTION_ADD_FOLDER =
             "com.example.randomphotowallpaper.ADD_FOLDER"
+
+        private const val ACTION_CHANGE_OVERLAY =
+            "com.example.randomphotowallpaper.CHANGE_OVERLAY"
     }
 }
