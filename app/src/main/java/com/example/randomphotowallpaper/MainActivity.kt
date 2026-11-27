@@ -6,6 +6,7 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.provider.DocumentsContract
 import android.text.InputType
 import android.widget.EditText
 import android.widget.Toast
@@ -97,7 +98,7 @@ class MainActivity : Activity() {
             }
 
             ACTION_ADD_FOLDER -> {
-                openFolderPicker()
+                showFolderManager()
             }
 
             ACTION_CHANGE_OVERLAY -> {
@@ -112,6 +113,69 @@ class MainActivity : Activity() {
                 }
             }
         }
+    }
+
+    private fun showFolderManager() {
+        val folders = getFolderUris().toList()
+        val folderList = if (folders.isEmpty()) {
+            "No folders selected."
+        } else {
+            folders.joinToString("\n") { "• ${folderDisplayName(it)}" }
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("Selected folders")
+            .setMessage(folderList)
+            .setNegativeButton("Close") { _, _ -> finish() }
+            .setNeutralButton("Clear folders") { _, _ ->
+                clearFolders(folders)
+                Toast.makeText(this, "Selected folders cleared.", Toast.LENGTH_SHORT).show()
+                finish()
+            }
+            .setPositiveButton("Add new folder") { _, _ -> openFolderPicker() }
+            .setOnCancelListener { finish() }
+            .show()
+    }
+
+    private fun folderDisplayName(folder: String): String {
+        return try {
+            val tree = Uri.parse(folder)
+            val document = DocumentsContract.buildDocumentUriUsingTree(
+                tree,
+                DocumentsContract.getTreeDocumentId(tree)
+            )
+
+            contentResolver.query(
+                document,
+                arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    cursor.getString(0)?.takeIf { it.isNotBlank() }
+                } else {
+                    null
+                }
+            } ?: tree.lastPathSegment ?: folder
+        } catch (_: Exception) {
+            folder
+        }
+    }
+
+    private fun clearFolders(folders: List<String>) {
+        folders.forEach { folder ->
+            try {
+                contentResolver.releasePersistableUriPermission(
+                    Uri.parse(folder),
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                )
+            } catch (_: SecurityException) {
+            }
+        }
+
+        saveFolderUris(emptySet())
     }
 
     private fun changeWallpaper() {
