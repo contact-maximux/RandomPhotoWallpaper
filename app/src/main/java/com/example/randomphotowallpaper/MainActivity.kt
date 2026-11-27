@@ -8,7 +8,9 @@ import android.net.Uri
 import android.os.Bundle
 import android.provider.DocumentsContract
 import android.text.InputType
+import android.view.ViewGroup
 import android.widget.EditText
+import android.widget.LinearLayout
 import android.widget.Toast
 import org.json.JSONArray
 import java.util.concurrent.Executors
@@ -28,24 +30,35 @@ class MainActivity : Activity() {
         WallpaperScheduler.schedule(this)
 
         if (!prefs.contains(KEY_OVERLAY_PERCENTAGE)) {
-            askOverlayPercentage(isFirstRun = true)
+            showSettingsDialog(isFirstRun = true)
         } else {
             handleLaunchIntent()
         }
     }
 
-    private fun askOverlayPercentage(isFirstRun: Boolean) {
-        val input = EditText(this).apply {
+    private fun showSettingsDialog(isFirstRun: Boolean = false) {
+        val overlayInput = EditText(this).apply {
             inputType = InputType.TYPE_CLASS_NUMBER
-            hint = "0–100"
+            hint = "Overlay percentage (0–100)"
             setText(prefs.getInt(KEY_OVERLAY_PERCENTAGE, 20).toString())
-            selectAll()
+        }
+        val intervalInput = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            hint = "Schedule interval in hours (1–168)"
+            setText(prefs.getInt(KEY_SCHEDULE_INTERVAL_HOURS, 4).toString())
+        }
+        val fields = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val padding = (20 * resources.displayMetrics.density).toInt()
+            setPadding(padding, 0, padding, 0)
+            addView(overlayInput, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            addView(intervalInput, ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
 
         val dialog = AlertDialog.Builder(this)
-            .setTitle("Wallpaper darkness")
-            .setMessage("Choose the black overlay percentage (0–100).")
-            .setView(input)
+            .setTitle("Wallpaper settings")
+            .setMessage("Set the black overlay and automatic change interval.")
+            .setView(fields)
             .setCancelable(!isFirstRun)
             .setPositiveButton("Save", null)
             .apply {
@@ -55,20 +68,29 @@ class MainActivity : Activity() {
 
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val percentage = input.text.toString().toIntOrNull()
-                if (percentage == null || percentage !in 0..100) {
-                    input.error = "Enter a whole number from 0 to 100"
-                } else {
-                    prefs.edit()
-                        .putInt(KEY_OVERLAY_PERCENTAGE, percentage)
-                        .apply()
-                    dialog.dismiss()
+                val percentage = overlayInput.text.toString().toIntOrNull()
+                val hours = intervalInput.text.toString().toIntOrNull()
 
-                    if (isFirstRun) {
-                        handleLaunchIntent()
-                    } else {
-                        changeWallpaper()
-                    }
+                if (percentage == null || percentage !in 0..100) {
+                    overlayInput.error = "Enter a whole number from 0 to 100"
+                    return@setOnClickListener
+                }
+                if (hours == null || hours !in 1..168) {
+                    intervalInput.error = "Enter a whole number from 1 to 168 hours"
+                    return@setOnClickListener
+                }
+
+                prefs.edit()
+                    .putInt(KEY_OVERLAY_PERCENTAGE, percentage)
+                    .putInt(KEY_SCHEDULE_INTERVAL_HOURS, hours)
+                    .apply()
+                WallpaperScheduler.schedule(this)
+                dialog.dismiss()
+
+                if (isFirstRun) {
+                    handleLaunchIntent()
+                } else {
+                    changeWallpaper()
                 }
             }
         }
@@ -87,23 +109,14 @@ class MainActivity : Activity() {
                     }
 
                     runOnUiThread {
-                        Toast.makeText(
-                            this,
-                            message,
-                            Toast.LENGTH_LONG
-                        ).show()
+                        Toast.makeText(this, message, Toast.LENGTH_LONG).show()
                         finish()
                     }
                 }
             }
 
-            ACTION_ADD_FOLDER -> {
-                showFolderManager()
-            }
-
-            ACTION_CHANGE_OVERLAY -> {
-                askOverlayPercentage(isFirstRun = false)
-            }
+            ACTION_ADD_FOLDER -> showFolderManager()
+            ACTION_CHANGE_SETTINGS -> showSettingsDialog()
 
             else -> {
                 if (getFolderUris().isEmpty()) {
@@ -144,7 +157,6 @@ class MainActivity : Activity() {
                 tree,
                 DocumentsContract.getTreeDocumentId(tree)
             )
-
             contentResolver.query(
                 document,
                 arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
@@ -152,11 +164,7 @@ class MainActivity : Activity() {
                 null,
                 null
             )?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    cursor.getString(0)?.takeIf { it.isNotBlank() }
-                } else {
-                    null
-                }
+                if (cursor.moveToFirst()) cursor.getString(0)?.takeIf { it.isNotBlank() } else null
             } ?: tree.lastPathSegment ?: folder
         } catch (_: Exception) {
             folder
@@ -174,7 +182,6 @@ class MainActivity : Activity() {
             } catch (_: SecurityException) {
             }
         }
-
         saveFolderUris(emptySet())
     }
 
@@ -188,11 +195,7 @@ class MainActivity : Activity() {
             }
 
             runOnUiThread {
-                Toast.makeText(
-                    this,
-                    message,
-                    Toast.LENGTH_LONG
-                ).show()
+                Toast.makeText(this, message, Toast.LENGTH_LONG).show()
                 finish()
             }
         }
@@ -204,16 +207,11 @@ class MainActivity : Activity() {
             addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
             addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
         }
-
         startActivityForResult(picker, pickFolderRequest)
     }
 
     @Deprecated("Uses Android system folder picker")
-    override fun onActivityResult(
-        requestCode: Int,
-        resultCode: Int,
-        data: Intent?
-    ) {
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
 
         if (requestCode != pickFolderRequest) {
@@ -222,29 +220,20 @@ class MainActivity : Activity() {
         }
 
         val tree = data?.data
-
         if (resultCode == RESULT_OK && tree != null) {
-
             val flags = data.flags and (
                 Intent.FLAG_GRANT_READ_URI_PERMISSION or
                     Intent.FLAG_GRANT_WRITE_URI_PERMISSION
                 )
-
             try {
-                contentResolver.takePersistableUriPermission(
-                    tree,
-                    flags
-                )
+                contentResolver.takePersistableUriPermission(tree, flags)
             } catch (_: SecurityException) {
             }
 
             val folders = getFolderUris().toMutableSet()
             folders.add(tree.toString())
-
             saveFolderUris(folders)
-
             changeWallpaper()
-
         } else {
             finish()
         }
@@ -252,36 +241,22 @@ class MainActivity : Activity() {
 
     private fun getFolderUris(): Set<String> {
         val raw = prefs.getString(KEY_FOLDERS, null)
-
         if (!raw.isNullOrBlank()) {
             return try {
                 val array = JSONArray(raw)
-
-                (0 until array.length())
-                    .map { array.getString(it) }
-                    .toSet()
-
+                (0 until array.length()).map { array.getString(it) }.toSet()
             } catch (_: Exception) {
                 emptySet()
             }
         }
 
         val legacy = prefs.getString(KEY_TREE, null)
-
-        return if (legacy.isNullOrBlank()) {
-            emptySet()
-        } else {
-            setOf(legacy)
-        }
+        return if (legacy.isNullOrBlank()) emptySet() else setOf(legacy)
     }
 
     private fun saveFolderUris(folders: Set<String>) {
         val array = JSONArray()
-
-        folders.forEach {
-            array.put(it)
-        }
-
+        folders.forEach { array.put(it) }
         prefs.edit()
             .putString(KEY_FOLDERS, array.toString())
             .remove(KEY_TREE)
@@ -297,14 +272,13 @@ class MainActivity : Activity() {
         private const val KEY_TREE = "selected_tree_uri"
         private const val KEY_FOLDERS = "selected_folder_uris"
         private const val KEY_OVERLAY_PERCENTAGE = "overlay_percentage"
+        private const val KEY_SCHEDULE_INTERVAL_HOURS = "schedule_interval_hours"
 
         private const val ACTION_DELETE_AND_NEXT =
             "com.example.randomphotowallpaper.DELETE_AND_NEXT"
-
         private const val ACTION_ADD_FOLDER =
             "com.example.randomphotowallpaper.ADD_FOLDER"
-
-        private const val ACTION_CHANGE_OVERLAY =
-            "com.example.randomphotowallpaper.CHANGE_OVERLAY"
+        private const val ACTION_CHANGE_SETTINGS =
+            "com.example.randomphotowallpaper.CHANGE_SETTINGS"
     }
 }
