@@ -551,17 +551,17 @@ object WallpaperEngine {
             NOTIFICATION_ID,
             builder
                 .setSmallIcon(android.R.drawable.ic_menu_gallery)
-                .setContentTitle("Wallpaper changed")
+                .setContentTitle("Homescreen refreshed")
                 .setContentText(photoName)
                 .setAutoCancel(true)
                 .addAction(
                     android.R.drawable.ic_menu_delete,
-                    "Delete & change next",
+                    "[-] Image",
                     deletePending
                 )
                 .addAction(
                     android.R.drawable.ic_menu_add,
-                    "Add more folder",
+                    "[+] Dir",
                     addPending
                 )
                 .build()
