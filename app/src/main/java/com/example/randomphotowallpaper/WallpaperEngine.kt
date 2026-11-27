@@ -10,7 +10,10 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Matrix
+import android.graphics.Paint
 import android.net.Uri
 import android.os.Build
 import android.provider.DocumentsContract
@@ -30,6 +33,7 @@ object WallpaperEngine {
     private const val KEY_FOLDERS = "selected_folder_uris"
     private const val KEY_LEGACY_FOLDER = "selected_tree_uri"
     private const val KEY_CURRENT_IMAGE = "current_wallpaper_image_uri"
+    private const val KEY_OVERLAY_PERCENTAGE = "overlay_percentage"
     private const val HISTORY_FILE = "used_images.json"
 
     private const val CHANNEL_ID = "wallpaper_changes"
@@ -87,7 +91,8 @@ object WallpaperEngine {
             app,
             chosen,
             resolution.first,
-            resolution.second
+            resolution.second,
+            prefs
         )
 
         try {
@@ -306,7 +311,8 @@ object WallpaperEngine {
         context: Context,
         uri: Uri,
         targetWidth: Int,
-        targetHeight: Int
+        targetHeight: Int,
+        prefs: android.content.SharedPreferences
     ): Bitmap {
         val bounds = BitmapFactory.Options().apply {
             inJustDecodeBounds = true
@@ -388,7 +394,32 @@ object WallpaperEngine {
 
         if (scaled !== cropped) cropped.recycle()
 
-        return scaled
+        val percentage = prefs.getInt(KEY_OVERLAY_PERCENTAGE, 0)
+            .coerceIn(0, 100)
+
+        if (percentage == 0) return scaled
+
+        val overlaid = scaled.copy(
+            Bitmap.Config.ARGB_8888,
+            true
+        ) ?: error("Overlay failed.")
+
+        scaled.recycle()
+
+        val alpha = (percentage * 255 / 100).coerceIn(0, 255)
+
+        Canvas(overlaid).drawRect(
+            0f,
+            0f,
+            overlaid.width.toFloat(),
+            overlaid.height.toFloat(),
+            Paint().apply {
+                color = Color.BLACK
+                this.alpha = alpha
+            }
+        )
+
+        return overlaid
     }
 
     private fun applyExif(
