@@ -87,24 +87,34 @@ class WallpaperChangeWorker(
 
 object WallpaperScheduler {
 
+    private const val PREFS = "wallpaper_state"
+    private const val KEY_SCHEDULE_INTERVAL_HOURS = "schedule_interval_hours"
+    private const val DEFAULT_INTERVAL_HOURS = 4
+    private const val UNIQUE_WORK_NAME = "random_wallpaper_every_four_hours"
+
     fun schedule(context: Context) {
+        val intervalHours = context.getSharedPreferences(
+            PREFS,
+            Context.MODE_PRIVATE
+        ).getInt(KEY_SCHEDULE_INTERVAL_HOURS, DEFAULT_INTERVAL_HOURS)
+            .coerceIn(1, 168)
 
         val constraints = Constraints.Builder()
             .setRequiresBatteryNotLow(true)
             .build()
 
-        val request =
-            PeriodicWorkRequestBuilder<WallpaperChangeWorker>(
-                4,
-                TimeUnit.HOURS
-            )
-                .setConstraints(constraints)
-                .build()
+        val request = PeriodicWorkRequestBuilder<WallpaperChangeWorker>(
+            intervalHours.toLong(),
+            TimeUnit.HOURS
+        )
+            .setConstraints(constraints)
+            .build()
 
+        // Replace the existing periodic request so saved interval changes take effect.
         WorkManager.getInstance(context)
             .enqueueUniquePeriodicWork(
-                "random_wallpaper_every_four_hours",
-                ExistingPeriodicWorkPolicy.KEEP,
+                UNIQUE_WORK_NAME,
+                ExistingPeriodicWorkPolicy.REPLACE,
                 request
             )
     }

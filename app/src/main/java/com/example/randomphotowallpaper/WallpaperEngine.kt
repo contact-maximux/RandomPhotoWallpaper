@@ -45,6 +45,9 @@ object WallpaperEngine {
     private const val ACTION_ADD_FOLDER =
         "com.example.randomphotowallpaper.ADD_FOLDER"
 
+    private const val ACTION_CHANGE_SETTINGS =
+        "com.example.randomphotowallpaper.CHANGE_SETTINGS"
+
     // Main entry point for manual and scheduled wallpaper changes.
     @Synchronized
     fun changeWallpaper(context: Context) {
@@ -525,6 +528,11 @@ object WallpaperEngine {
             MainActivity::class.java
         ).setAction(ACTION_ADD_FOLDER)
 
+        val settingsIntent = Intent(
+            context,
+            MainActivity::class.java
+        ).setAction(ACTION_CHANGE_SETTINGS)
+
         val deletePending = PendingIntent.getActivity(
             context,
             101,
@@ -537,6 +545,14 @@ object WallpaperEngine {
             context,
             102,
             addIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or
+                PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val settingsPending = PendingIntent.getActivity(
+            context,
+            103,
+            settingsIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or
                 PendingIntent.FLAG_IMMUTABLE
         )
@@ -563,6 +579,11 @@ object WallpaperEngine {
                     android.R.drawable.ic_menu_add,
                     "[+] Dir",
                     addPending
+                )
+                .addAction(
+                    android.R.drawable.ic_menu_preferences,
+                    "Settings",
+                    settingsPending
                 )
                 .build()
         )
