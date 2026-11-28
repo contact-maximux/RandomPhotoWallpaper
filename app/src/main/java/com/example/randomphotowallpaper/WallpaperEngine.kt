@@ -48,54 +48,42 @@ object WallpaperEngine {
     private const val ACTION_CHANGE_SETTINGS =
         "com.example.randomphotowallpaper.CHANGE_SETTINGS"
 
-    // Main entry point for manual and scheduled wallpaper changes.
     @Synchronized
-    fun changeWallpaper(context: Context) {
+    fun changeWallpaper(context: Context): String {
         val app = context.applicationContext
-
         val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val folders = readFolders(prefs)
 
-        require(folders.isNotEmpty()) {
-            "No folders selected."
-        }
+        require(folders.isNotEmpty()) { "No folders selected." }
 
         val images = mutableListOf<Uri>()
-
+        val directoriesByImage = mutableMapOf<String, String>()
         folders.forEach { folder ->
             try {
-                collectDirectImages(app, Uri.parse(folder), images)
+                val tree = Uri.parse(folder)
+                val folderImages = mutableListOf<Uri>()
+                collectDirectImages(app, tree, folderImages)
+                val directoryName = directoryDisplayName(app, tree) ?: "Directory"
+                folderImages.forEach { image ->
+                    images.add(image)
+                    directoriesByImage[image.toString()] = directoryName
+                }
             } catch (_: Exception) {
             }
         }
 
         val uniqueImages = images.distinctBy { it.toString() }
-
-        require(uniqueImages.isNotEmpty()) {
-            "No supported photos found."
-        }
+        require(uniqueImages.isNotEmpty()) { "No supported photos found." }
 
         val historyFile = File(app.filesDir, HISTORY_FILE)
         val currentIds = uniqueImages.map { it.toString() }.toSet()
-
-        val used = readHistory(historyFile)
-            .intersect(currentIds)
-            .toMutableSet()
-
-        // Start a new cycle when every available image has been used.
-        if ((currentIds - used).isEmpty()) {
-            used.clear()
-        }
+        val used = readHistory(historyFile).intersect(currentIds).toMutableSet()
+        if ((currentIds - used).isEmpty()) used.clear()
 
         val chosen = Uri.parse((currentIds - used).random())
-
         val resolution = targetResolution(app)
         val bitmap = decodeAndCrop(
-            app,
-            chosen,
-            resolution.first,
-            resolution.second,
-            prefs
+            app, chosen, resolution.first, resolution.second, prefs
         )
 
         try {
@@ -103,46 +91,36 @@ object WallpaperEngine {
                 bitmap,
                 null,
                 true,
-                WallpaperManager.FLAG_SYSTEM or
-                    WallpaperManager.FLAG_LOCK
+                WallpaperManager.FLAG_SYSTEM or WallpaperManager.FLAG_LOCK
             )
         } finally {
             bitmap.recycle()
         }
 
-        // Save history only after wallpaper was successfully changed.
         used.add(chosen.toString())
         writeHistory(app, historyFile, used)
+        prefs.edit().putString(KEY_CURRENT_IMAGE, chosen.toString()).apply()
 
-        prefs.edit()
-            .putString(KEY_CURRENT_IMAGE, chosen.toString())
-            .apply()
-
-        showNotification(
-            app,
-            displayName(app, chosen) ?: "Photo"
-        )
+        val photoName = displayName(app, chosen) ?: "Photo"
+        val directoryName = directoriesByImage[chosen.toString()] ?: "Directory"
+        val successMessage = "New Home from $directoryName/$photoName"
+        showNotification(app, successMessage)
+        return successMessage
     }
 
-    // Called by the notification's Delete & change next button.
     @Synchronized
     fun deleteCurrentAndChange(context: Context): String {
         val app = context.applicationContext
         val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-
         val current = prefs.getString(KEY_CURRENT_IMAGE, null)
-
         var message = "No previous photo was recorded."
 
         if (!current.isNullOrBlank()) {
             try {
-                val uri = Uri.parse(current)
-
                 val deleted = DocumentsContract.deleteDocument(
                     app.contentResolver,
-                    uri
+                    Uri.parse(current)
                 )
-
                 if (deleted) {
                     removeFromHistory(app, current)
                     message = "Previous photo deleted."
@@ -156,100 +134,77 @@ object WallpaperEngine {
         }
 
         return try {
-            changeWallpaper(app)
-            "$message Wallpaper updated."
+            val successMessage = changeWallpaper(app)
+            "$message $successMessage"
         } catch (e: Exception) {
             "$message Wallpaper change failed: ${e.message}"
         }
     }
 
-    private fun readFolders(
-        prefs: android.content.SharedPreferences
-    ): Set<String> {
+    private fun readFolders(prefs: android.content.SharedPreferences): Set<String> {
         val raw = prefs.getString(KEY_FOLDERS, null)
-
         if (!raw.isNullOrBlank()) {
             return try {
                 val array = JSONArray(raw)
-                (0 until array.length())
-                    .map { array.getString(it) }
-                    .toSet()
+                (0 until array.length()).map { array.getString(it) }.toSet()
             } catch (_: Exception) {
                 emptySet()
             }
         }
-
         val legacy = prefs.getString(KEY_LEGACY_FOLDER, null)
         return if (legacy.isNullOrBlank()) emptySet() else setOf(legacy)
     }
 
-    // Only direct children are scanned. No subdirectories.
-    private fun collectDirectImages(
-        context: Context,
-        tree: Uri,
-        output: MutableList<Uri>
-    ) {
+    private fun collectDirectImages(context: Context, tree: Uri, output: MutableList<Uri>) {
         val rootId = DocumentsContract.getTreeDocumentId(tree)
-
-        val children = DocumentsContract.buildChildDocumentsUriUsingTree(
-            tree,
-            rootId
-        )
-
+        val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, rootId)
         val projection = arrayOf(
             DocumentsContract.Document.COLUMN_DOCUMENT_ID,
             DocumentsContract.Document.COLUMN_MIME_TYPE,
             DocumentsContract.Document.COLUMN_DISPLAY_NAME
         )
-
-        context.contentResolver.query(
-            children,
-            projection,
-            null,
-            null,
-            null
-        )?.use { cursor ->
-
-            val idCol = cursor.getColumnIndexOrThrow(
-                DocumentsContract.Document.COLUMN_DOCUMENT_ID
-            )
-
-            val mimeCol = cursor.getColumnIndexOrThrow(
-                DocumentsContract.Document.COLUMN_MIME_TYPE
-            )
-
-            val nameCol = cursor.getColumnIndexOrThrow(
-                DocumentsContract.Document.COLUMN_DISPLAY_NAME
-            )
-
+        context.contentResolver.query(children, projection, null, null, null)?.use { cursor ->
+            val idCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+            val mimeCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
+            val nameCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
             while (cursor.moveToNext()) {
                 val id = cursor.getString(idCol)
                 val mime = cursor.getString(mimeCol) ?: ""
                 val name = cursor.getString(nameCol) ?: ""
-
                 if (!name.startsWith(".") && mime.startsWith("image/")) {
-                    output.add(
-                        DocumentsContract.buildDocumentUriUsingTree(
-                            tree,
-                            id
-                        )
-                    )
+                    output.add(DocumentsContract.buildDocumentUriUsingTree(tree, id))
                 }
             }
         }
     }
 
+    private fun directoryDisplayName(context: Context, tree: Uri): String? {
+        return try {
+            val root = DocumentsContract.buildDocumentUriUsingTree(
+                tree,
+                DocumentsContract.getTreeDocumentId(tree)
+            )
+            context.contentResolver.query(
+                root,
+                arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) cursor.getString(0)?.takeIf { it.isNotBlank() } else null
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     private fun readHistory(file: File): Set<String> {
         if (!file.exists()) return emptySet()
-
         return try {
             val array = JSONArray(file.readText(Charsets.UTF_8))
-
             buildSet {
                 for (i in 0 until array.length()) {
-                    array.optString(i)
-                        .takeIf { it.isNotBlank() }
-                        ?.let { add(it) }
+                    array.optString(i).takeIf { it.isNotBlank() }?.let { add(it) }
                 }
             }
         } catch (_: Exception) {
@@ -257,29 +212,18 @@ object WallpaperEngine {
         }
     }
 
-    private fun writeHistory(
-        context: Context,
-        file: File,
-        used: Set<String>
-    ) {
+    private fun writeHistory(context: Context, file: File, used: Set<String>) {
         val array = JSONArray()
         used.forEach { array.put(it) }
-
-        val temp = File(
-            context.filesDir,
-            "$HISTORY_FILE.tmp"
-        )
-
+        val temp = File(context.filesDir, "$HISTORY_FILE.tmp")
         FileOutputStream(temp).use { stream ->
             stream.write(array.toString().toByteArray(Charsets.UTF_8))
             stream.flush()
             stream.fd.sync()
         }
-
         try {
             Files.move(
-                temp.toPath(),
-                file.toPath(),
+                temp.toPath(), file.toPath(),
                 StandardCopyOption.REPLACE_EXISTING,
                 StandardCopyOption.ATOMIC_MOVE
             )
@@ -293,21 +237,15 @@ object WallpaperEngine {
 
     private fun removeFromHistory(context: Context, id: String) {
         val file = File(context.filesDir, HISTORY_FILE)
-        val remaining = readHistory(file) - id
-        writeHistory(context, file, remaining)
+        writeHistory(context, file, readHistory(file) - id)
     }
 
     private fun targetResolution(context: Context): Pair<Int, Int> {
         val metrics = DisplayMetrics()
-
         @Suppress("DEPRECATION")
         (context.getSystemService(Context.WINDOW_SERVICE) as WindowManager)
             .defaultDisplay.getRealMetrics(metrics)
-
-        return Pair(
-            metrics.widthPixels.coerceAtLeast(1),
-            metrics.heightPixels.coerceAtLeast(1)
-        )
+        return Pair(metrics.widthPixels.coerceAtLeast(1), metrics.heightPixels.coerceAtLeast(1))
     }
 
     private fun decodeAndCrop(
@@ -317,159 +255,75 @@ object WallpaperEngine {
         targetHeight: Int,
         prefs: android.content.SharedPreferences
     ): Bitmap {
-        val bounds = BitmapFactory.Options().apply {
-            inJustDecodeBounds = true
-        }
-
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         context.contentResolver.openInputStream(uri).use {
             BitmapFactory.decodeStream(it, null, bounds)
         }
-
-        require(bounds.outWidth > 0 && bounds.outHeight > 0) {
-            "Unreadable image."
-        }
+        require(bounds.outWidth > 0 && bounds.outHeight > 0) { "Unreadable image." }
 
         var sample = 1
-
-        while (
-            bounds.outWidth / (sample * 2) >= targetWidth &&
-            bounds.outHeight / (sample * 2) >= targetHeight
-        ) {
+        while (bounds.outWidth / (sample * 2) >= targetWidth &&
+            bounds.outHeight / (sample * 2) >= targetHeight) {
             sample *= 2
         }
-
         val options = BitmapFactory.Options().apply {
             inSampleSize = sample
             inPreferredConfig = Bitmap.Config.ARGB_8888
         }
-
-        val decoded = context.contentResolver.openInputStream(uri)
-            .use {
-                BitmapFactory.decodeStream(it, null, options)
-            } ?: error("Image decode failed.")
-
+        val decoded = context.contentResolver.openInputStream(uri).use {
+            BitmapFactory.decodeStream(it, null, options)
+        } ?: error("Image decode failed.")
         val oriented = applyExif(context, uri, decoded)
-
         if (oriented !== decoded) decoded.recycle()
 
         val targetRatio = targetWidth.toFloat() / targetHeight
         val sourceRatio = oriented.width.toFloat() / oriented.height
-
         val cropW: Int
         val cropH: Int
-
         if (sourceRatio > targetRatio) {
             cropH = oriented.height
-            cropW = (oriented.height * targetRatio)
-                .toInt()
-                .coerceIn(1, oriented.width)
+            cropW = (oriented.height * targetRatio).toInt().coerceIn(1, oriented.width)
         } else {
             cropW = oriented.width
-            cropH = (oriented.width / targetRatio)
-                .toInt()
-                .coerceIn(1, oriented.height)
+            cropH = (oriented.width / targetRatio).toInt().coerceIn(1, oriented.height)
         }
-
-        val left = if (oriented.width > cropW) {
-            Random.nextInt(oriented.width - cropW + 1)
-        } else 0
-
-        val top = if (oriented.height > cropH) {
-            Random.nextInt(oriented.height - cropH + 1)
-        } else 0
-
-        val cropped = Bitmap.createBitmap(
-            oriented,
-            left,
-            top,
-            cropW,
-            cropH
-        )
-
+        val left = if (oriented.width > cropW) Random.nextInt(oriented.width - cropW + 1) else 0
+        val top = if (oriented.height > cropH) Random.nextInt(oriented.height - cropH + 1) else 0
+        val cropped = Bitmap.createBitmap(oriented, left, top, cropW, cropH)
         if (cropped !== oriented) oriented.recycle()
-
-        val scaled = Bitmap.createScaledBitmap(
-            cropped,
-            targetWidth,
-            targetHeight,
-            true
-        )
-
+        val scaled = Bitmap.createScaledBitmap(cropped, targetWidth, targetHeight, true)
         if (scaled !== cropped) cropped.recycle()
 
-        val percentage = prefs.getInt(KEY_OVERLAY_PERCENTAGE, 0)
-            .coerceIn(0, 100)
-
+        val percentage = prefs.getInt(KEY_OVERLAY_PERCENTAGE, 0).coerceIn(0, 100)
         if (percentage == 0) return scaled
-
-        val overlaid = scaled.copy(
-            Bitmap.Config.ARGB_8888,
-            true
-        ) ?: error("Overlay failed.")
-
+        val overlaid = scaled.copy(Bitmap.Config.ARGB_8888, true) ?: error("Overlay failed.")
         scaled.recycle()
-
         val alpha = (percentage * 255 / 100).coerceIn(0, 255)
-
         Canvas(overlaid).drawRect(
-            0f,
-            0f,
-            overlaid.width.toFloat(),
-            overlaid.height.toFloat(),
-            Paint().apply {
-                color = Color.BLACK
-                this.alpha = alpha
-            }
+            0f, 0f, overlaid.width.toFloat(), overlaid.height.toFloat(),
+            Paint().apply { color = Color.BLACK; this.alpha = alpha }
         )
-
         return overlaid
     }
 
-    private fun applyExif(
-        context: Context,
-        uri: Uri,
-        bitmap: Bitmap
-    ): Bitmap {
+    private fun applyExif(context: Context, uri: Uri, bitmap: Bitmap): Bitmap {
         return try {
-            val orientation = context.contentResolver
-                .openInputStream(uri)
-                .use {
-                    ExifInterface(it!!).getAttributeInt(
-                        ExifInterface.TAG_ORIENTATION,
-                        ExifInterface.ORIENTATION_NORMAL
-                    )
-                }
-
+            val orientation = context.contentResolver.openInputStream(uri).use {
+                ExifInterface(it!!).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL
+                )
+            }
             val matrix = Matrix()
-
             when (orientation) {
-                ExifInterface.ORIENTATION_ROTATE_90 ->
-                    matrix.postRotate(90f)
-
-                ExifInterface.ORIENTATION_ROTATE_180 ->
-                    matrix.postRotate(180f)
-
-                ExifInterface.ORIENTATION_ROTATE_270 ->
-                    matrix.postRotate(270f)
-
-                ExifInterface.ORIENTATION_FLIP_HORIZONTAL ->
-                    matrix.preScale(-1f, 1f)
-
-                ExifInterface.ORIENTATION_FLIP_VERTICAL ->
-                    matrix.preScale(1f, -1f)
-
+                ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+                ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+                ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+                ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> matrix.preScale(-1f, 1f)
+                ExifInterface.ORIENTATION_FLIP_VERTICAL -> matrix.preScale(1f, -1f)
                 else -> return bitmap
             }
-
-            Bitmap.createBitmap(
-                bitmap,
-                0,
-                0,
-                bitmap.width,
-                bitmap.height,
-                matrix,
-                true
-            )
+            Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
         } catch (_: Throwable) {
             bitmap
         }
@@ -483,108 +337,54 @@ object WallpaperEngine {
                 null,
                 null,
                 null
-            )?.use {
-                if (it.moveToFirst()) it.getString(0) else null
-            }
+            )?.use { if (it.moveToFirst()) it.getString(0) else null }
         } catch (_: Exception) {
             null
         }
     }
 
-    private fun showNotification(
-        context: Context,
-        photoName: String
-    ) {
-        if (
-            Build.VERSION.SDK_INT >= 33 &&
-            context.checkSelfPermission(
-                android.Manifest.permission.POST_NOTIFICATIONS
-            ) != PackageManager.PERMISSION_GRANTED
-        ) {
-            return
-        }
+    private fun showNotification(context: Context, successMessage: String) {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED) return
 
-        val manager = context.getSystemService(
-            Context.NOTIFICATION_SERVICE
-        ) as NotificationManager
-
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             manager.createNotificationChannel(
-                NotificationChannel(
-                    CHANNEL_ID,
-                    "Wallpaper changes",
-                    NotificationManager.IMPORTANCE_DEFAULT
-                )
+                NotificationChannel(CHANNEL_ID, "Wallpaper changes", NotificationManager.IMPORTANCE_DEFAULT)
             )
         }
 
-        val deleteIntent = Intent(
-            context,
-            MainActivity::class.java
-        ).setAction(ACTION_DELETE)
-
-        val addIntent = Intent(
-            context,
-            MainActivity::class.java
-        ).setAction(ACTION_ADD_FOLDER)
-
-        val settingsIntent = Intent(
-            context,
-            MainActivity::class.java
-        ).setAction(ACTION_CHANGE_SETTINGS)
-
+        val deleteIntent = Intent(context, MainActivity::class.java).setAction(ACTION_DELETE)
+        val addIntent = Intent(context, MainActivity::class.java).setAction(ACTION_ADD_FOLDER)
+        val settingsIntent = Intent(context, MainActivity::class.java).setAction(ACTION_CHANGE_SETTINGS)
         val deletePending = PendingIntent.getActivity(
-            context,
-            101,
-            deleteIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or
-                PendingIntent.FLAG_IMMUTABLE
+            context, 101, deleteIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-
         val addPending = PendingIntent.getActivity(
-            context,
-            102,
-            addIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or
-                PendingIntent.FLAG_IMMUTABLE
+            context, 102, addIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-
         val settingsPending = PendingIntent.getActivity(
-            context,
-            103,
-            settingsIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or
-                PendingIntent.FLAG_IMMUTABLE
+            context, 103, settingsIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-
         val builder = if (Build.VERSION.SDK_INT >= 26) {
             Notification.Builder(context, CHANNEL_ID)
         } else {
             Notification.Builder(context)
         }
-
         manager.notify(
             NOTIFICATION_ID,
             builder
                 .setSmallIcon(android.R.drawable.ic_menu_gallery)
-                .setContentTitle("Homescreen refreshed")
-                .setContentText(photoName)
+                .setContentTitle(successMessage)
+                .setContentText("Wallpaper updated")
                 .setAutoCancel(true)
-                .addAction(
-                    android.R.drawable.ic_menu_delete,
-                    "Delete",
-                    deletePending
-                )
-                .addAction(
-                    android.R.drawable.ic_menu_add,
-                    "Add Dir",
-                    addPending
-                )
-                .addAction(
-                    android.R.drawable.ic_menu_preferences,
-                    "Settings",
-                    settingsPending
-                )
+                .addAction(android.R.drawable.ic_menu_delete, "Delete", deletePending)
+                .addAction(android.R.drawable.ic_menu_add, "Add Dir", addPending)
+                .addAction(android.R.drawable.ic_menu_preferences, "Settings", settingsPending)
                 .build()
         )
     }
