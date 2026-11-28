@@ -571,19 +571,25 @@ object WallpaperEngine {
                 .setContentText(photoName)
                 .setAutoCancel(true)
                 .addAction(
-                    android.R.drawable.ic_menu_delete,
-                    "[-] Image",
-                    deletePending
+                    Notification.Action.Builder(
+                        android.R.drawable.ic_menu_delete,
+                        null,
+                        deletePending
+                    ).build()
                 )
                 .addAction(
-                    android.R.drawable.ic_menu_add,
-                    "[+] Dir",
-                    addPending
+                    Notification.Action.Builder(
+                        android.R.drawable.ic_menu_add,
+                        null,
+                        addPending
+                    ).build()
                 )
                 .addAction(
-                    android.R.drawable.ic_menu_preferences,
-                    "Settings",
-                    settingsPending
+                    Notification.Action.Builder(
+                        android.R.drawable.ic_menu_preferences,
+                        null,
+                        settingsPending
+                    ).build()
                 )
                 .build()
         )
