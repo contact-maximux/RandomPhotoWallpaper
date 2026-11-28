@@ -103,9 +103,9 @@ object WallpaperEngine {
 
         val photoName = displayName(app, chosen) ?: "Photo"
         val directoryName = directoriesByImage[chosen.toString()] ?: "Directory"
-        val successMessage = "New Home from $directoryName/$photoName"
-        showNotification(app, successMessage)
-        return successMessage
+        val successMessage = "Homescreen from $directoryName"
+        showNotification(app, successMessage, photoName, chosen)
+        return "$successMessage\n$photoName"
     }
 
     @Synchronized
@@ -343,7 +343,42 @@ object WallpaperEngine {
         }
     }
 
-    private fun showNotification(context: Context, successMessage: String) {
+    private fun decodeNotificationPreview(context: Context, uri: Uri): Bitmap? {
+        return try {
+            context.contentResolver.openInputStream(uri).use { input ->
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeStream(input, null, bounds)
+
+                val maxDimension = 1024
+                var sample = 1
+                while (bounds.outWidth / (sample * 2) >= maxDimension ||
+                    bounds.outHeight / (sample * 2) >= maxDimension
+                ) {
+                    sample *= 2
+                }
+
+                context.contentResolver.openInputStream(uri).use { previewInput ->
+                    val preview = BitmapFactory.decodeStream(
+                        previewInput,
+                        null,
+                        BitmapFactory.Options().apply { inSampleSize = sample }
+                    ) ?: return null
+                    val oriented = applyExif(context, uri, preview)
+                    if (oriented !== preview) preview.recycle()
+                    oriented
+                }
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun showNotification(
+        context: Context,
+        title: String,
+        imageName: String,
+        imageUri: Uri
+    ) {
         if (Build.VERSION.SDK_INT >= 33 &&
             context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED) return
@@ -375,17 +410,28 @@ object WallpaperEngine {
         } else {
             Notification.Builder(context)
         }
-        manager.notify(
-            NOTIFICATION_ID,
+
+        val preview = decodeNotificationPreview(context, imageUri)
+        try {
             builder
                 .setSmallIcon(android.R.drawable.ic_menu_gallery)
-                .setContentTitle(successMessage)
-                .setContentText("Wallpaper updated")
-                .setAutoCancel(true)
-                .addAction(android.R.drawable.ic_menu_delete, "Delete", deletePending)
-                .addAction(android.R.drawable.ic_menu_add, "Add Dir", addPending)
-                .addAction(android.R.drawable.ic_menu_preferences, "Settings", settingsPending)
-                .build()
-        )
+                .setContentTitle(title)
+                .setContentText(imageName)
+            if (preview != null) {
+                builder.setLargeIcon(preview)
+                builder.style = Notification.BigPictureStyle().bigPicture(preview)
+            }
+            manager.notify(
+                NOTIFICATION_ID,
+                builder
+                    .setAutoCancel(true)
+                    .addAction(android.R.drawable.ic_menu_delete, "Delete", deletePending)
+                    .addAction(android.R.drawable.ic_menu_add, "Add Dir", addPending)
+                    .addAction(android.R.drawable.ic_menu_preferences, "Settings", settingsPending)
+                    .build()
+            )
+        } finally {
+            preview?.recycle()
+        }
     }
 }
