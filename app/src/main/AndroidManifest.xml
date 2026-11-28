@@ -5,12 +5,12 @@
 
     <application
         android:allowBackup="false"
-        android:label="Random Photo Wallpaper"
+        android:label="Random Wall"
         android:theme="@android:style/Theme.Translucent.NoTitleBar"
         android:usesCleartextTraffic="false">
 
         <activity
-            android:name=".MainActivity"
+            android:name="com.example.randomphotowallpaper.MainActivity"
             android:exported="true"
             android:excludeFromRecents="true"
             android:launchMode="singleTop"

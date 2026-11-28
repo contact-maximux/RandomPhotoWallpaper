@@ -4,11 +4,11 @@ plugins {
 }
 
 android {
-    namespace = "com.example.randomphotowallpaper"
+    namespace = "com.notepad.randomwall"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.example.randomphotowallpaper"
+        applicationId = "com.notepad.randomwall"
         minSdk = 28
         targetSdk = 35
         versionCode = 1
