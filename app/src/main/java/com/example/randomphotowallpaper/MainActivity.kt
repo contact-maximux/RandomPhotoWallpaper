@@ -5,8 +5,10 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.DocumentsContract
+import android.provider.Settings
 import android.text.InputType
 import android.view.ViewGroup
 import android.widget.EditText
@@ -27,6 +29,21 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(
+                arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),
+                REQUEST_NOTIFICATIONS
+            )
+        } else {
+            startApp()
+        }
+    }
+
+    private fun startApp() {
         WallpaperScheduler.schedule(this)
 
         if (!prefs.contains(KEY_OVERLAY_PERCENTAGE)) {
@@ -34,6 +51,43 @@ class MainActivity : Activity() {
         } else {
             handleLaunchIntent()
         }
+    }
+
+    @Deprecated("Uses Android runtime permission callback")
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+
+        if (requestCode != REQUEST_NOTIFICATIONS) return
+
+        if (grantResults.firstOrNull() == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            startApp()
+        } else {
+            showNotificationPermissionRequired()
+        }
+    }
+
+    private fun showNotificationPermissionRequired() {
+        AlertDialog.Builder(this)
+            .setTitle("Notification permission required")
+            .setMessage(
+                "Notification permission is required for Random Photo Wallpaper " +
+                    "to work properly. Wallpaper changes and app actions are provided " +
+                    "through notifications. Please enable notifications to continue."
+            )
+            .setCancelable(false)
+            .setPositiveButton("Open settings") { _, _ ->
+                val settingsIntent = Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:$packageName")
+                )
+                startActivityForResult(settingsIntent, REQUEST_NOTIFICATION_SETTINGS)
+            }
+            .setNegativeButton("Exit") { _, _ -> finish() }
+            .show()
     }
 
     private fun showSettingsDialog(isFirstRun: Boolean = false) {
@@ -214,6 +268,18 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
 
+        if (requestCode == REQUEST_NOTIFICATION_SETTINGS) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+            ) {
+                startApp()
+            } else {
+                showNotificationPermissionRequired()
+            }
+            return
+        }
+
         if (requestCode != pickFolderRequest) {
             finish()
             return
@@ -269,6 +335,8 @@ class MainActivity : Activity() {
     }
 
     companion object {
+        private const val REQUEST_NOTIFICATIONS = 5101
+        private const val REQUEST_NOTIFICATION_SETTINGS = 5102
         private const val KEY_TREE = "selected_tree_uri"
         private const val KEY_FOLDERS = "selected_folder_uris"
         private const val KEY_OVERLAY_PERCENTAGE = "overlay_percentage"
